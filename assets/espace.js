@@ -2,6 +2,7 @@ import { CONFIG } from "./config.js?v=11";
 import { sb, configuree, esc, sansAccents, envoyerCv, verifierCv } from "./client.js?v=8";
 import { normal, motsCles, scorer } from "./compatibilite.js?v=1";
 import { lireTexteCv, analyserCv, scoreCv, etapeConseillee } from "./lecture-cv.js?v=1";
+import { FORMATS, THEMES, textesReseaux, dessinerVisuel, pret as pretVisuels, nomFichier } from "./reseaux.js?v=1";
 import { scriptAppel, scriptTexte, criteres, bloquants, conseil, SEUIL_PRESENTER, SEUIL_RESERVE } from "./appel.js?v=2";
 import {
   DOMAINES, CONTRATS, NIVEAUX, DISPONIBILITES, STATUTS, ETAPES, VILLES, STATUTS_DEMANDE, TYPES_ACTIVITE, STATUTS_ENTREPRISE,
@@ -276,7 +277,7 @@ function barres(objet, libeller = (k) => k, couleur = () => "var(--action)") {
   return `<ul class="barres">${lignes.map(([k, n]) => `<li><span>${esc(libeller(k))}</span><i style="--w:${(n / max) * 100}%;--c:${couleur(k)}"></i><b>${n}</b></li>`).join("")}</ul>`;
 }
 
-const SOURCES = { chaine: "Chaîne WhatsApp", accompagnement: "Accompagnement", formulaire: "Formulaire", statut: "Statut WhatsApp", linkedin: "LinkedIn", facebook: "Facebook", "ajout par l'équipe": "Ajout manuel", inconnue: "Inconnue", site: "Site DIDI Jobs Connect", offre: "Candidature à une offre", "relance-site": "Relance des inscrits", "relance-email": "Relance par email", "relance-whatsapp": "Relance WhatsApp", "chaine-relance": "Relance chaîne WhatsApp", email: "CV reçu par email", "offre-compatible": "Candidature en 1 clic (offre compatible)" };
+const SOURCES = { chaine: "Chaîne WhatsApp", accompagnement: "Accompagnement", formulaire: "Formulaire", statut: "Statut WhatsApp", linkedin: "LinkedIn", facebook: "Facebook", "ajout par l'équipe": "Ajout manuel", inconnue: "Inconnue", site: "Site DIDI Jobs Connect", offre: "Candidature à une offre", "relance-site": "Relance des inscrits", "relance-email": "Relance par email", "relance-whatsapp": "Relance WhatsApp", "chaine-relance": "Relance chaîne WhatsApp", email: "CV reçu par email", "offre-compatible": "Candidature en 1 clic (offre compatible)", whatsapp: "Groupes WhatsApp", visuel: "QR code d'un visuel" };
 
 function rendreAccueil() {
   const b = etat.bord;
@@ -1130,6 +1131,7 @@ function rendrePipeline() {
         <button type="button" class="bouton" data-action="matching">Profils compatibles</button>
         <button type="button" class="bouton secondaire" data-action="chercher-profils">Chercher dans la CVthèque</button>
         <button type="button" class="bouton secondaire" data-action="importer-cv">Ajouter des CV reçus</button>
+        <button type="button" class="bouton secondaire" data-action="kit-reseaux">Réseaux sociaux</button>
         <button type="button" class="bouton secondaire" data-action="script-appel">Script d'appel</button>
         <button type="button" class="bouton secondaire" data-action="copier-message">Message pour le client</button>
         <button type="button" class="bouton discret petit" data-action="relance-poste">Relance</button>
@@ -1152,8 +1154,9 @@ function rendrePipeline() {
     if (e.target.checked && !d.publiee_le) champs.publiee_le = new Date().toISOString();
     const { error } = await sb.from("demandes").update(champs).eq("id", d.id);
     if (error) return echec(error);
-    flash(e.target.checked ? "Poste publié dans « Nos recrutements »." : "Poste retiré de « Nos recrutements ».");
+    flash(e.target.checked ? "Poste publié dans « Nos recrutements ». Le kit réseaux sociaux est prêt." : "Poste retiré de « Nos recrutements ».");
     await ouvrirPoste(d.id);
+    if (e.target.checked) ouvrirKitReseaux();
   });
   $("#compte-poste")?.addEventListener("change", async (e) => {
     const { error } = await sb.from("demandes").update({ recruteur_id: e.target.value || null }).eq("id", d.id);
@@ -1304,6 +1307,127 @@ function ouvrirAppel(candidatId) {
     }
   };
   $("#fenetre-large").showModal();
+}
+
+// ---------- Kit réseaux sociaux : visuels et textes pour relayer l'offre ----------
+const RESEAUX = [
+  ["whatsapp", "Groupes WhatsApp", "Ouvrir WhatsApp"],
+  ["chaine", "Chaîne WhatsApp", "Ouvrir la chaîne"],
+  ["statut", "Statut WhatsApp", "Ouvrir WhatsApp"],
+  ["facebook", "Facebook", "Ouvrir Facebook"],
+  ["linkedin", "LinkedIn", "Ouvrir LinkedIn"],
+];
+// Lien suivi : la source dit d'où vient chaque candidature (statistiques de l'accueil).
+const lienReseau = (d, source) => `${BASE}?offre=${d.id}&source=${source}`;
+const SITE_COURT = new URL(BASE).host + new URL(BASE).pathname.replace(/\/$/, "");
+
+function ouvrirReseau(reseau, d, texte) {
+  const lien = lienReseau(d, reseau === "statut" ? "statut" : reseau);
+  if (reseau === "whatsapp" || reseau === "statut") return `https://wa.me/?text=${encodeURIComponent(texte)}`;
+  if (reseau === "chaine") return CONFIG.chaineWhatsapp || "https://web.whatsapp.com/";
+  if (reseau === "facebook") return `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(lien)}`;
+  if (reseau === "linkedin") return `https://www.linkedin.com/feed/?shareActive=true&text=${encodeURIComponent(texte)}`;
+  return "#";
+}
+
+async function ouvrirKitReseaux() {
+  const { d } = etat.posteOuvert;
+  const kit = (etat.kit ??= { format: "carre", theme: "nuit", entreprise: false, salaire: false });
+  const liens = Object.fromEntries(RESEAUX.map(([k]) => [k, lienReseau(d, k)]));
+  const textes = () => textesReseaux(d, liens, kit, CONFIG.whatsappContact);
+  const peutPartager = Boolean(navigator.canShare && navigator.canShare({ files: [new File([""], "x.png", { type: "image/png" })] }));
+  $("#contenu-large").innerHTML = `
+    <div class="large-tete"><h2>Relayer l'offre : ${esc(d.titre)}</h2><button type="button" class="bouton discret petit" data-action="fermer-large">Fermer</button></div>
+    ${d.publique ? "" : `<p class="alerte-kit">Ce poste n'est pas encore publié : les liens « Postuler » n'afficheront pas l'offre. <button type="button" class="bouton petit" id="kit-publier">Publier maintenant</button></p>`}
+    <div class="kit">
+      <div class="kit-visuel">
+        <div class="kit-options">
+          <div class="choix-segment" role="radiogroup" aria-label="Format">${Object.entries(FORMATS).map(([k, f]) => `<label title="${esc(f.nom)}"><input type="radio" name="kit-format" value="${k}"${kit.format === k ? " checked" : ""}><span>${k === "carre" ? "Carré" : "Statut"}</span></label>`).join("")}</div>
+          <div class="choix-segment" role="radiogroup" aria-label="Couleurs">${Object.entries(THEMES).map(([k, t]) => `<label><input type="radio" name="kit-theme" value="${k}"${kit.theme === k ? " checked" : ""}><span>${esc(t.nom)}</span></label>`).join("")}</div>
+          <label class="case"><input type="checkbox" id="kit-entreprise"${kit.entreprise ? " checked" : ""}${d.entreprises?.nom || d.client ? "" : " disabled"}> Nom de l'entreprise</label>
+          <label class="case"><input type="checkbox" id="kit-salaire"${kit.salaire ? " checked" : ""}${d.salaire ? "" : " disabled"}> Salaire</label>
+        </div>
+        <div class="apercu-visuel"><canvas id="kit-canvas" aria-label="Visuel de l'offre"></canvas></div>
+        <p class="aide" id="kit-format-nom"></p>
+        <div class="envoi kit-actions">
+          ${peutPartager ? `<button type="button" class="bouton" id="kit-partager">Partager l'image et le texte</button>` : ""}
+          <button type="button" class="bouton ${peutPartager ? "secondaire" : ""}" id="kit-telecharger">Télécharger l'image</button>
+          <button type="button" class="bouton discret" id="kit-tout">Les 2 formats</button>
+        </div>
+      </div>
+      <div class="kit-textes">
+        <p class="aide">Chaque bouton copie le texte puis ouvre le réseau : collez-le et ajoutez l'image téléchargée. Chaque lien est suivi : l'accueil vous montrera d'où viennent les candidatures.</p>
+        ${RESEAUX.map(([k, nom, action]) => `<section class="kit-texte" data-reseau="${k}">
+            <div class="kit-texte-tete"><h3>${esc(nom)}</h3>
+              <span class="envoi"><button type="button" class="bouton discret petit" data-copier-reseau="${k}">Copier</button>
+              <a class="bouton secondaire petit" target="_blank" rel="noopener" data-ouvrir-reseau="${k}" href="#">${esc(action)}</a></span></div>
+            <textarea rows="${k === "statut" ? 3 : 7}" aria-label="Texte ${esc(nom)}" id="kit-${k}"></textarea>
+          </section>`).join("")}
+      </div>
+    </div>`;
+  $("#fenetre-large").showModal();
+  const remplirTextes = () => {
+    const t = textes();
+    RESEAUX.forEach(([k]) => { $(`#kit-${k}`).value = t[k]; });
+  };
+  const canvas = $("#kit-canvas");
+  const dessiner = async () => {
+    await dessinerVisuel(canvas, d, { ...kit, couleur: couleurDomaine(d.domaine), lien: lienReseau(d, "visuel"), site: SITE_COURT, contact: CONFIG.whatsappContact, base: BASE });
+    canvas.dataset.pret = kit.format;
+    $("#kit-format-nom").textContent = `${FORMATS[kit.format].nom}, ${FORMATS[kit.format].l} × ${FORMATS[kit.format].h} px`;
+  };
+  const blob = () => new Promise((ok) => canvas.toBlob(ok, "image/png"));
+  const telecharger = async (format) => {
+    const lien = document.createElement("a");
+    lien.href = URL.createObjectURL(await blob());
+    lien.download = nomFichier(d, format);
+    lien.click();
+    setTimeout(() => URL.revokeObjectURL(lien.href), 2000);
+  };
+  remplirTextes();
+  await pretVisuels();
+  await dessiner();
+
+  const zone = $("#contenu-large");
+  zone.querySelectorAll('[name="kit-format"], [name="kit-theme"]').forEach((r) => r.addEventListener("change", async () => {
+    kit.format = zone.querySelector('[name="kit-format"]:checked').value;
+    kit.theme = zone.querySelector('[name="kit-theme"]:checked').value;
+    await dessiner();
+  }));
+  $("#kit-entreprise").addEventListener("change", async (e) => { kit.entreprise = e.target.checked; remplirTextes(); await dessiner(); });
+  $("#kit-salaire").addEventListener("change", async (e) => { kit.salaire = e.target.checked; remplirTextes(); await dessiner(); });
+  $("#kit-telecharger").addEventListener("click", () => telecharger(kit.format));
+  $("#kit-tout").addEventListener("click", async () => {
+    const avant = kit.format;
+    for (const f of Object.keys(FORMATS)) { kit.format = f; await dessiner(); await telecharger(f); }
+    kit.format = avant;
+    await dessiner();
+    flash("Les 2 visuels sont téléchargés.");
+  });
+  $("#kit-partager")?.addEventListener("click", async () => {
+    const reseau = kit.format === "statut" ? "statut" : "whatsapp";
+    const fichier = new File([await blob()], nomFichier(d, kit.format), { type: "image/png" });
+    try {
+      await navigator.share({ files: [fichier], text: $(`#kit-${reseau}`).value });
+    } catch (err) {
+      if (err?.name !== "AbortError") flash("Le partage n'a pas abouti : téléchargez l'image à la place.", true);
+    }
+  });
+  $("#kit-publier")?.addEventListener("click", async () => {
+    const { error } = await sb.from("demandes").update({ publique: true, ...(d.publiee_le ? {} : { publiee_le: new Date().toISOString() }) }).eq("id", d.id);
+    if (error) return echec(error);
+    flash("Poste publié dans « Nos recrutements ».");
+    await ouvrirPoste(d.id);
+    await ouvrirKitReseaux();
+  });
+  zone.querySelectorAll("[data-copier-reseau]").forEach((b) => b.addEventListener("click", () => copier($(`#kit-${b.dataset.copierReseau}`).value, "Texte copié.")));
+  zone.querySelectorAll("[data-ouvrir-reseau]").forEach((a) => a.addEventListener("click", async () => {
+    const k = a.dataset.ouvrirReseau;
+    const texte = $(`#kit-${k}`).value;
+    a.href = ouvrirReseau(k, d, texte);
+    try { await navigator.clipboard.writeText(texte); } catch { /* le lien s'ouvre quand même */ }
+    flash(k === "whatsapp" || k === "statut" ? "Texte prêt dans WhatsApp : ajoutez l'image si besoin." : "Texte copié : collez-le dans la publication et ajoutez l'image.");
+  }));
 }
 
 // ---------- Partage : offre publique et lien privé du recruteur ----------
@@ -2104,6 +2228,7 @@ document.addEventListener("click", async (e) => {
     }
     case "copier-message": return copierMessage();
     case "script-appel": return ouvrirScriptPoste();
+    case "kit-reseaux": return ouvrirKitReseaux();
     case "copier-script": return copier(scriptTexte(etat.posteOuvert.d, ORGANISATION, MOI), "Script copié : collez-le dans vos notes ou sur WhatsApp.");
     case "chercher-profils": {
       const d = etat.posteOuvert.d;
