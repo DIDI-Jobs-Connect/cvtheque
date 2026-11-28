@@ -970,3 +970,6 @@ dialog.large:has(.kit) { width: min(1240px, calc(100% - 2rem)); }
 .kit-texte-tete h3 { font-size: 0.98rem; }
 .kit-texte-tete .envoi { margin-left: auto; display: flex; gap: 0.4rem; }
 .kit-texte textarea { width: 100%; font: 400 0.86rem/1.45 var(--texte); resize: vertical; border: 1px solid var(--trait); border-radius: 8px; padding: 0.5rem 0.6rem; background: var(--fond); color: var(--encre); }
+.kit-essentiels { display: grid; gap: 0.35rem; padding: 0.7rem 0.8rem; border-radius: var(--rayon); background: #fff8ec; border: 1px solid #f6d9a8; }
+.kit-essentiels textarea { width: 100%; font: 600 0.9rem/1.45 var(--texte); border: 1px solid #f0d3a0; border-radius: 8px; padding: 0.45rem 0.6rem; background: var(--papier); color: var(--encre); resize: vertical; }
+.kit-essentiels .aide { margin: 0; font-size: 0.8rem; }

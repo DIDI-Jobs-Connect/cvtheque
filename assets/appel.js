@@ -8,7 +8,7 @@ const PUCE = /^\s*(?:[-*•·▪►✓✔✅➡️👉]|\d+[.)])\s*/u;
 
 // Lignes à puces de l'annonce, rangées par section (missions, profil, autre).
 export function lirePuces(details) {
-  const sections = { missions: [], profil: [], autre: [] };
+  const sections = { missions: [], profil: [], indispensables: [], autre: [] };
   let courante = "autre";
   for (const brute of String(details || "").split(/\n+/)) {
     const ligne = brute.trim();
@@ -16,6 +16,7 @@ export function lirePuces(details) {
     const nue = ligne.replace(PUCE, "").replace(/^[^\p{L}\d]+/u, "").replace(/[:\s]+$/, "");
     const enTete = nue.split(/\s+/).length <= 5 && !/[.;,]/.test(nue);
     const t = sansAccents(nue);
+    if (enTete && /indispensable|imperatif|obligatoire|exige|prerequis|non negociable/.test(t)) { courante = "indispensables"; continue; }
     if (enTete && /mission|tache|responsabilit|role|ce que (tu|vous) (feras|ferez)/.test(t)) { courante = "missions"; continue; }
     if (enTete && /profil|exigence|qualification|competences requises|recherch|requis|critere/.test(t)) { courante = "profil"; continue; }
     if (enTete && /postuler|avantage|offrons|structure|entreprise|contact|candidature/.test(t)) { courante = "autre"; continue; }
@@ -27,6 +28,32 @@ export function lirePuces(details) {
   if (!sections.missions.length && !sections.profil.length) sections.missions = sections.autre.slice(0, 3);
   return sections;
 }
+
+// Critères indispensables : ceux qui éliminent un candidat s'ils manquent.
+// Priorité à une section « Critères indispensables » écrite dans le poste ;
+// sinon, on les repère dans le profil (mots forts) et on écarte les « c'est un plus ».
+const FORTS = /exig|obligatoire|indispensable|imperati|requis|minimum|au moins|maitris|permis|diplom|\bbac\b|bac ?\+|licence|master|\bbts\b|\bdut\b|\d+\s*ans?\b|experience (solide|confirmee|significative|averee|reussie)|anglais|bilingue|certifi/;
+const FAIBLES = /un plus|idealement|souhait|apprecie|atout|de preference|si possible/;
+const majuscule = (t) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : t);
+const adoucir = (t) => t.replace(/,?\s*(idéalement|idealement|de préférence|si possible)\b.*$/i, "").trim();
+
+export function lireIndispensables(d) {
+  const { indispensables, profil } = lirePuces(d.details);
+  if (indispensables.length) return indispensables.map((texte) => ({ texte: majuscule(texte), fort: true, ecrit: true }));
+  const liste = profil
+    .filter((p) => !/disponib/.test(sansAccents(p)))
+    .map((p, i) => {
+      const t = sansAccents(p);
+      return { texte: majuscule(adoucir(p)), fort: FORTS.test(t), score: (FORTS.test(t) ? 3 : 0) - (FAIBLES.test(t) && !/^(une |un )?experience/.test(t) ? 4 : 0) - i * 0.1 };
+    })
+    .filter((x) => x.score >= -0.5 && x.texte.length > 3)
+    .sort((a, b) => b.score - a.score);
+  if (d.experience_min && !liste.some((x) => /\d+\s*ans?\b/.test(sansAccents(x.texte)))) {
+    liste.unshift({ texte: `Au moins ${d.experience_min} an${d.experience_min > 1 ? "s" : ""} d'expérience${d.domaine && d.domaine !== "Autre domaine" ? ` en ${d.domaine.split(/[,&]/)[0].trim().toLowerCase()}` : ""}`, fort: true });
+  }
+  return liste;
+}
+export const criteresIndispensables = (d, max = 3) => lireIndispensables(d).slice(0, max).map((x) => x.texte);
 
 export const estEncadrement = (titre) => /responsable|chef|manager|directeur|directrice|superviseur|coordinat|gerant|gerante|superviseu/.test(sansAccents(titre));
 
@@ -94,6 +121,8 @@ export function bloquants(d) {
     ["dispo", d.echeance ? `Disponible avant le ${new Date(d.echeance).toLocaleDateString("fr-FR")}` : "Disponible dans les délais"],
     ["salaire", d.salaire ? `Prétentions compatibles (${d.salaire})` : "Prétentions compatibles avec le budget"],
     ...(d.experience_min ? [["experience_min", `Au moins ${d.experience_min} an(s) d'expérience`]] : []),
+    // Les critères indispensables forts de l'annonce deviennent aussi des critères bloquants.
+    ...lireIndispensables(d).filter((x) => x.fort && !(d.experience_min && /^au moins \d/i.test(x.texte))).slice(0, 3).map((x, i) => [`indispensable-${i}`, x.texte]),
   ];
 }
 

@@ -2,8 +2,8 @@ import { CONFIG } from "./config.js?v=11";
 import { sb, configuree, esc, sansAccents, envoyerCv, verifierCv } from "./client.js?v=8";
 import { normal, motsCles, scorer } from "./compatibilite.js?v=1";
 import { lireTexteCv, analyserCv, scoreCv, etapeConseillee } from "./lecture-cv.js?v=1";
-import { FORMATS, THEMES, textesReseaux, dessinerVisuel, pret as pretVisuels, nomFichier } from "./reseaux.js?v=1";
-import { scriptAppel, scriptTexte, criteres, bloquants, conseil, SEUIL_PRESENTER, SEUIL_RESERVE } from "./appel.js?v=2";
+import { FORMATS, THEMES, textesReseaux, dessinerVisuel, pret as pretVisuels, nomFichier } from "./reseaux.js?v=2";
+import { scriptAppel, scriptTexte, criteres, bloquants, conseil, criteresIndispensables, SEUIL_PRESENTER, SEUIL_RESERVE } from "./appel.js?v=3";
 import {
   DOMAINES, CONTRATS, NIVEAUX, DISPONIBILITES, STATUTS, ETAPES, VILLES, STATUTS_DEMANDE, TYPES_ACTIVITE, STATUTS_ENTREPRISE,
   couleurDomaine, libelleStatut, libelleEtape,
@@ -1334,7 +1334,12 @@ async function ouvrirKitReseaux() {
   const { d } = etat.posteOuvert;
   const kit = (etat.kit ??= { format: "carre", theme: "nuit", entreprise: false, salaire: false });
   const liens = Object.fromEntries(RESEAUX.map(([k]) => [k, lienReseau(d, k)]));
-  const textes = () => textesReseaux(d, liens, kit, CONFIG.whatsappContact);
+  const essentiels = () => {
+    const champ = $("#kit-indispensables");
+    return champ ? champ.value.split("\n").map((l) => l.replace(/^[-•*✅\s]+/u, "").trim()).filter(Boolean).slice(0, 3) : criteresIndispensables(d);
+  };
+  const options = () => ({ ...kit, indispensables: essentiels() });
+  const textes = () => textesReseaux(d, liens, options(), CONFIG.whatsappContact);
   const peutPartager = Boolean(navigator.canShare && navigator.canShare({ files: [new File([""], "x.png", { type: "image/png" })] }));
   $("#contenu-large").innerHTML = `
     <div class="large-tete"><h2>Relayer l'offre : ${esc(d.titre)}</h2><button type="button" class="bouton discret petit" data-action="fermer-large">Fermer</button></div>
@@ -1346,6 +1351,11 @@ async function ouvrirKitReseaux() {
           <div class="choix-segment" role="radiogroup" aria-label="Couleurs">${Object.entries(THEMES).map(([k, t]) => `<label><input type="radio" name="kit-theme" value="${k}"${kit.theme === k ? " checked" : ""}><span>${esc(t.nom)}</span></label>`).join("")}</div>
           <label class="case"><input type="checkbox" id="kit-entreprise"${kit.entreprise ? " checked" : ""}${d.entreprises?.nom || d.client ? "" : " disabled"}> Nom de l'entreprise</label>
           <label class="case"><input type="checkbox" id="kit-salaire"${kit.salaire ? " checked" : ""}${d.salaire ? "" : " disabled"}> Salaire</label>
+        </div>
+        <div class="kit-essentiels">
+          <label class="champ"><span>Critères indispensables mis en avant <small>(un par ligne, 3 au maximum)</small></span>
+            <textarea id="kit-indispensables" rows="3" placeholder="Ex. : BTS en comptabilité exigé">${esc(criteresIndispensables(d).join("\n"))}</textarea></label>
+          <p class="aide">Repérés automatiquement dans le profil du poste. Corrigez-les si besoin, puis enregistrez-les : ils serviront aussi au script d'appel. <button type="button" class="bouton discret petit" id="kit-enregistrer-criteres">Enregistrer dans le poste</button></p>
         </div>
         <div class="apercu-visuel"><canvas id="kit-canvas" aria-label="Visuel de l'offre"></canvas></div>
         <p class="aide" id="kit-format-nom"></p>
@@ -1372,7 +1382,7 @@ async function ouvrirKitReseaux() {
   };
   const canvas = $("#kit-canvas");
   const dessiner = async () => {
-    await dessinerVisuel(canvas, d, { ...kit, couleur: couleurDomaine(d.domaine), lien: lienReseau(d, "visuel"), site: SITE_COURT, contact: CONFIG.whatsappContact, base: BASE });
+    await dessinerVisuel(canvas, d, { ...options(), couleur: couleurDomaine(d.domaine), lien: lienReseau(d, "visuel"), site: SITE_COURT, contact: CONFIG.whatsappContact, base: BASE });
     canvas.dataset.pret = kit.format;
     $("#kit-format-nom").textContent = `${FORMATS[kit.format].nom}, ${FORMATS[kit.format].l} × ${FORMATS[kit.format].h} px`;
   };
@@ -1397,6 +1407,21 @@ async function ouvrirKitReseaux() {
   $("#kit-entreprise").addEventListener("change", async (e) => { kit.entreprise = e.target.checked; remplirTextes(); await dessiner(); });
   $("#kit-salaire").addEventListener("change", async (e) => { kit.salaire = e.target.checked; remplirTextes(); await dessiner(); });
   $("#kit-telecharger").addEventListener("click", () => telecharger(kit.format));
+  let minuterieCriteres;
+  $("#kit-indispensables").addEventListener("input", () => {
+    clearTimeout(minuterieCriteres);
+    minuterieCriteres = setTimeout(async () => { remplirTextes(); await dessiner(); }, 350);
+  });
+  $("#kit-enregistrer-criteres").addEventListener("click", async () => {
+    const lignes = essentiels();
+    const bloc = lignes.length ? `✅ Critères indispensables\n${lignes.map((l) => `- ${l}`).join("\n")}` : "";
+    const reste = (d.details || "").replace(/\n*✅ Critères indispensables\n(?:- .*(?:\n|$))*/u, "\n").trim();
+    const details = [reste, bloc].filter(Boolean).join("\n\n");
+    const { error } = await sb.from("demandes").update({ details }).eq("id", d.id);
+    if (error) return echec(error);
+    d.details = details;
+    flash("Critères enregistrés dans le poste : l'annonce publique et le script d'appel les reprennent.");
+  });
   $("#kit-tout").addEventListener("click", async () => {
     const avant = kit.format;
     for (const f of Object.keys(FORMATS)) { kit.format = f; await dessiner(); await telecharger(f); }

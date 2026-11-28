@@ -1,6 +1,6 @@
 // Kit réseaux sociaux d'une offre : visuels (carré et statut) et textes par réseau.
 // Les visuels sont dessinés dans le navigateur (canvas), sans service extérieur.
-import { lirePuces } from "./appel.js?v=2";
+import { lirePuces, criteresIndispensables } from "./appel.js?v=3";
 
 const sansAccents = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "");
 const minuscule = (s) => (s ? s.charAt(0).toLowerCase() + s.slice(1) : s);
@@ -23,8 +23,10 @@ export function numeroLisible(n) {
 }
 
 /** Contenu commun aux visuels et aux textes. */
-export function contenuOffre(d, { entreprise = false, salaire = false } = {}) {
+export function contenuOffre(d, { entreprise = false, salaire = false, indispensables = null } = {}) {
   const { missions, profil } = lirePuces(d.details);
+  const essentiels = (indispensables ?? criteresIndispensables(d)).filter(Boolean).slice(0, 3);
+  const deja = new Set(essentiels.map((x) => sansAccents(x).toLowerCase().slice(0, 25)));
   const nomEntreprise = d.entreprises?.nom || d.client || "";
   return {
     titre: d.titre,
@@ -36,8 +38,9 @@ export function contenuOffre(d, { entreprise = false, salaire = false } = {}) {
     echeance: d.echeance ? dateLongue(d.echeance) : "",
     nbPostes: d.nb_postes > 1 ? d.nb_postes : 0,
     domaine: d.domaine || "",
+    indispensables: essentiels,
     missions: missions.slice(0, 4),
-    profil: profil.filter((p) => !/^etre disponible|^disponible/i.test(sansAccents(p))).slice(0, 3),
+    profil: profil.filter((p) => !/^etre disponible|^disponible/i.test(sansAccents(p)) && ![...deja].some((k) => sansAccents(p).toLowerCase().startsWith(k.slice(0, 18)))).slice(0, 3),
   };
 }
 
@@ -62,8 +65,9 @@ export function textesReseaux(d, liens, options = {}, contact = "") {
   const whatsapp = [
     `📢 *${qui} : ${c.titre}*${c.nbPostes ? ` (${c.nbPostes} postes)` : ""}`,
     infos.length ? `📍 ${infos.join(" · ")}` : "",
+    c.indispensables.length ? `\n🔴 *Indispensable pour postuler*\n${liste(c.indispensables, "✅")}` : "",
     c.missions.length ? `\n🎯 *Les missions*\n${liste(c.missions.slice(0, 3), "•")}` : "",
-    c.profil.length ? `\n✅ *Le profil*\n${liste(c.profil, "•")}` : "",
+    c.profil.length ? `\n➕ *Aussi apprécié*\n${liste(c.profil, "•")}` : "",
     `\n👉 Postule avec ton CV, ça prend 2 minutes :\n${liens.whatsapp}`,
     `\n${limite}`,
     "Tu connais quelqu'un qui correspond ? Partage-lui l'offre 🙏",
@@ -72,8 +76,9 @@ export function textesReseaux(d, liens, options = {}, contact = "") {
   const facebook = [
     `📢 ${qui.toUpperCase()} : ${c.titre.toUpperCase()}${c.nbPostes ? ` (${c.nbPostes} postes)` : ""}`,
     infos.length ? `📍 ${infos.join(" · ")}` : "",
-    c.missions.length ? `\n🎯 Les missions\n${liste(c.missions, "✔️")}` : "",
-    c.profil.length ? `\n✅ Le profil recherché\n${liste(c.profil, "▪️")}` : "",
+    c.indispensables.length ? `\n🔴 INDISPENSABLE POUR POSTULER\n${liste(c.indispensables, "✅")}` : "",
+    c.missions.length ? `\n🎯 Les missions\n${liste(c.missions, "▪️")}` : "",
+    c.profil.length ? `\n➕ Aussi apprécié\n${liste(c.profil, "▪️")}` : "",
     `\n👉 Pour postuler, dépose ton CV ici (2 minutes) :\n${liens.facebook}`,
     tel ? `📲 Une question ? WhatsApp : ${tel}` : "",
     `\n${limite}`,
@@ -85,20 +90,22 @@ export function textesReseaux(d, liens, options = {}, contact = "") {
     `${c.entreprise ? `${c.entreprise} recrute` : "Nous recrutons"} : ${c.titre}${c.ville ? ` (${c.ville})` : ""}`,
     c.entreprise ? `\nNous accompagnons ${c.entreprise} dans ce recrutement.` : "\nPour le compte de l'une de nos entreprises partenaires, nous recherchons un profil pour ce poste.",
     infos.length ? `Conditions : ${infos.join(", ")}.` : "",
+    c.indispensables.length ? `\nCritères indispensables :\n${liste(c.indispensables, "✔")}` : "",
     c.missions.length ? `\nMissions principales :\n${liste(c.missions, "–")}` : "",
-    c.profil.length ? `\nProfil recherché :\n${liste(c.profil, "–")}` : "",
+    c.profil.length ? `\nAtouts appréciés :\n${liste(c.profil, "–")}` : "",
     `\nPour postuler, déposez votre CV en ligne : ${liens.linkedin}`,
     c.echeance ? `Date limite : ${c.echeance}.` : "",
     "\nMerci de partager autour de vous : le bon profil est peut-être dans votre réseau.",
     `\n${hashtags(c)}`,
   ].filter(Boolean).join("\n");
 
-  const statut = `📢 On recrute : ${c.titre}${c.ville ? ` à ${c.ville}` : ""} !\n👉 Postule ici : ${liens.statut}`;
+  const statut = `📢 On recrute : ${c.titre}${c.ville ? ` à ${c.ville}` : ""} !${c.indispensables.length ? `\n✅ Indispensable : ${c.indispensables.map(minuscule).join(" ; ")}` : ""}\n👉 Postule ici : ${liens.statut}`;
 
   const chaine = [
     `📢 *Nouvelle offre : ${c.titre}*`,
     infos.length ? `📍 ${infos.join(" · ")}` : "",
-    c.missions.length ? `\n${liste(c.missions.slice(0, 3), "•")}` : "",
+    c.indispensables.length ? `\n🔴 *Indispensable*\n${liste(c.indispensables, "✅")}` : "",
+    c.missions.length ? `\n🎯 *Missions*\n${liste(c.missions.slice(0, 3), "•")}` : "",
     `\n👉 Postule ici : ${liens.chaine}`,
     limite,
   ].filter(Boolean).join("\n");
@@ -253,25 +260,48 @@ export async function dessinerVisuel(canvas, d, opts) {
   const hCarte = story ? 420 : 224;
   const yCarte = F.h - M - hCarte - (story ? 90 : 0);
   // Missions (puis profil sur le format statut), dans l'espace disponible.
-  const blocs = [["MISSIONS", c.missions.slice(0, story ? 4 : 2)]];
-  if (story && c.profil.length) blocs.push(["PROFIL RECHERCHÉ", c.profil]);
+  // Les critères indispensables passent en premier : ce sont eux qui trient les candidatures.
+  const blocs = [];
+  if (c.indispensables.length) blocs.push(["INDISPENSABLE", c.indispensables, true]);
+  blocs.push(["MISSIONS", c.missions.slice(0, story ? 3 : 2), false]);
+  if (story && c.profil.length && !c.indispensables.length) blocs.push(["PROFIL RECHERCHÉ", c.profil, false]);
   const tailleLigne = story ? 38 : 30;
   const interligne = tailleLigne * 1.35;
   const yMax = yCarte - (story ? 70 : c.echeance ? 66 : 40);
-  y += story ? 90 : 58;
-  for (const [nom, items] of blocs) {
+  y += story ? 90 : 50;
+  for (const [nom, items, essentiel] of blocs) {
     if (!items.length || y + 40 > yMax) continue;
     ctx.font = `700 ${story ? 28 : 25}px Manrope`;
-    ctx.fillStyle = T.accent;
+    ctx.fillStyle = essentiel ? T.badge : T.accent;
     ctx.fillText(nom.split("").join(String.fromCharCode(8202)), M, y);
-    y += story ? 58 : 44;
+    y += story ? 58 : 40;
     for (const item of items) {
-      ctx.font = `500 ${tailleLigne}px Manrope`;
+      ctx.font = `${essentiel ? 700 : 500} ${tailleLigne}px Manrope`;
       const ls = couper(ctx, item, L - 44, story ? 2 : 1);
       if (y + (ls.length - 1) * interligne > yMax) break;
-      ctx.fillStyle = opts.couleur || T.accent;
-      arrondi(ctx, M, y - tailleLigne * 0.62, 16, 16, 4);
-      ctx.fill();
+      if (essentiel) {
+        // Coche dans une pastille : on repère d'un coup d'œil ce qui est exigé.
+        const r = story ? 17 : 15;
+        const cx = M + r;
+        const cy = y - tailleLigne * 0.34;
+        ctx.fillStyle = T.badge;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = T.badgeTexte;
+        ctx.lineWidth = story ? 4 : 3.5;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        ctx.moveTo(cx - r * 0.45, cy + r * 0.02);
+        ctx.lineTo(cx - r * 0.1, cy + r * 0.38);
+        ctx.lineTo(cx + r * 0.48, cy - r * 0.35);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = opts.couleur || T.accent;
+        arrondi(ctx, M, y - tailleLigne * 0.62, 16, 16, 4);
+        ctx.fill();
+      }
       ctx.fillStyle = T.texte;
       ls.forEach((l, i) => ctx.fillText(l, M + 44, y + i * interligne));
       y += ls.length * interligne + (story ? 22 : 8);
